@@ -1,0 +1,16 @@
+export { startFirewall } from './firewall';
+export type { Firewall, FirewallOptions } from './firewall';
+export { Logger } from './logger';
+export type { FirewallAction, FirewallEvent, LogFormat, LoggerOptions } from './logger';
+export { evaluateRequest, headersToStrip, isHostAllowed } from './policy/engine';
+export { DEFAULT_STRIP_HEADERS, PolicyError, describePolicy, loadPolicyFile, parsePolicy, parseProtectedAction, policyFromObject } from './policy/load';
+export { findHostMatch, globToRegExp, hostMatches, isIpLiteral, normalizeDomainPattern, sameSiteHost } from './policy/match';
+export { DEFAULT_SENSITIVE_PATTERNS, findSensitive, redact, redactSecrets } from './policy/sensitive';
+export { POLICY_TEMPLATE } from './policy/template';
+export type { Decision, Policy, ProtectedAction, RequestInfo, RuleName, Verdict } from './policy/types';
+export { BrowserLaunchError, attachUpstream, launchChromium } from './proxy/browser';
+export type { Upstream } from './proxy/browser';
+export { CdpConnection, CdpError } from './proxy/cdp-client';
+export { denyAll, ttyConfirmer } from './proxy/confirm';
+export type { ConfirmRequest, Confirmer } from './proxy/confirm';
+export { NetworkGuard } from './proxy/guard';

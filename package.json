@@ -1,0 +1,59 @@
+{
+  "name": "agent-browser-firewall",
+  "version": "0.1.0",
+  "description": "Local CDP + HTTP egress firewall for AI browser agents (Playwright, Puppeteer, browser-use). Blocks prompt-injected pages from exfiltrating tokens, hitting disallowed domains or running destructive requests, using a declarative firewall.yaml.",
+  "license": "MIT",
+  "author": "Bishu00102",
+  "homepage": "https://github.com/Bishu00102/agent-browser-firewall#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Bishu00102/agent-browser-firewall.git"
+  },
+  "bugs": {
+    "url": "https://github.com/Bishu00102/agent-browser-firewall/issues"
+  },
+  "keywords": [
+    "ai-agents",
+    "browser-agent",
+    "prompt-injection",
+    "firewall",
+    "egress",
+    "cdp",
+    "chrome-devtools-protocol",
+    "playwright",
+    "puppeteer",
+    "browser-use",
+    "security",
+    "exfiltration"
+  ],
+  "bin": {
+    "agent-browser-firewall": "dist/cli.js"
+  },
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "clean": "node -e \"require('fs').rmSync('dist',{recursive:true,force:true})\"",
+    "build": "npm run clean && tsc -p tsconfig.json",
+    "test": "npm run build && node --test --test-concurrency=1 test/unit.test.mjs test/integration.test.mjs",
+    "install-browser": "playwright install chromium",
+    "prepare": "npm run build"
+  },
+  "dependencies": {
+    "playwright": "^1.49.0",
+    "ws": "^8.18.0",
+    "yaml": "^2.6.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "@types/ws": "^8.5.13",
+    "typescript": "^5.7.0"
+  }
+}
