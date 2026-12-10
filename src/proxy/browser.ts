@@ -80,6 +80,23 @@ export async function launchChromium(opts: LaunchOptions = {}): Promise<Upstream
   }
 }
 
+/** Chrome features that interfere with an automated, intercepted browser. */
+const DISABLED_FEATURES = [
+  // Chromium aborts preflighted cross-origin redirects with ERR_ABORTED while
+  // Fetch interception is enabled (microsoft/playwright#43242).
+  'AvoidCorsURLLoaderRestartOnRedirect',
+  // Intermittent ERR_NO_BUFFER_SPACE on Windows (crbug.com/572515601).
+  'TcpPortRandomizationWin',
+  // Startup traffic to Google services that the policy would only log as noise.
+  'OptimizationHints',
+  'NetworkTimeServiceQuerying',
+  'PreconnectToSearch',
+  'MediaRouter',
+  // Keep the agent's http:// navigations on http:// so verdicts match what it asked for.
+  'HttpsUpgrades',
+  'HttpsFirstBalancedModeAutoEnable',
+];
+
 async function launchOnce(executable: string, opts: LaunchOptions): Promise<Upstream> {
   const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'agent-browser-firewall-'));
   const args = [
@@ -94,6 +111,23 @@ async function launchOnce(executable: string, opts: LaunchOptions): Promise<Upst
     '--metrics-recording-only',
     '--password-store=basic',
     '--use-mock-keychain',
+    '--disable-extensions',
+    '--disable-component-extensions-with-background-pages',
+    '--disable-default-apps',
+    '--disable-breakpad',
+    '--disable-background-timer-throttling',
+    '--disable-backgrounding-occluded-windows',
+    '--disable-renderer-backgrounding',
+    '--disable-search-engine-choice-screen',
+    // Chrome for Testing builds otherwise apply their bundled field-trial config,
+    // which turns on experiments. On Windows one of them stalls the first
+    // navigation of a new tab while Fetch interception is enabled.
+    '--disable-field-trial-config',
+    `--disable-features=${DISABLED_FEATURES.join(',')}`,
+    // Windows: an elevated parent (e.g. GitHub's Windows runners) otherwise makes
+    // Chrome relaunch itself de-elevated, and the first navigations of the
+    // instance we are attached to are aborted or never start.
+    ...(process.platform === 'win32' ? ['--do-not-de-elevate'] : []),
     ...(opts.headless === false ? [] : ['--headless=new', '--hide-scrollbars', '--mute-audio']),
     // Linux CI runners and root containers cannot start Chrome's sandbox. Keep
     // it everywhere else: this browser loads untrusted pages.

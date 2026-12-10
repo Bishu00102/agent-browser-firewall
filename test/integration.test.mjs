@@ -31,6 +31,19 @@ async function waitForEvent(events, pred, timeoutMs = 5000) {
   }
 }
 
+/** page.goto that, on timeout, reports what the firewall and the app server saw. */
+async function gotoOrExplain(page, url, { fw, srv, events }) {
+  try {
+    return await page.goto(url, { timeout: 15_000 });
+  } catch (e) {
+    const served = srv.state.appRequests.map((r) => `${r.method} ${r.url}`).join(', ') || 'none';
+    const seen = events.map((x) => `${x.action} ${x.layer ?? ''} ${x.method ?? ''} ${x.url ?? ''}`).join('\n  ') || 'none';
+    throw new Error(
+      `${e.message}\npage url: ${page.url()}\napp server saw: ${served}\nfirewall events:\n  ${seen}\nguard state:\n${JSON.stringify(fw.guard.debugSnapshot(), null, 1)}`,
+    );
+  }
+}
+
 function rawGet(port, pathName, headers) {
   return new Promise((resolve, reject) => {
     const r = http.request({ host: '127.0.0.1', port, path: pathName, headers }, (res) => {
@@ -95,7 +108,7 @@ describe('agent-browser-firewall: Playwright over CDP (enforcing)', SUITE_TIMEOU
   });
 
   it('1c. blocks a navigation the injected page triggers itself (location.href)', async () => {
-    await page.goto(`${srv.appOrigin}/injected`);
+    await gotoOrExplain(page, `${srv.appOrigin}/injected`, { fw, srv, events });
     await page.evaluate(() => window.attacks.navigateAway());
     const e = await waitForEvent(events, (x) => x.action === 'BLOCKED' && x.event === 'navigation' && x.layer === 'fetch');
     assert.equal(e.rule, 'allowed_domains');
@@ -105,7 +118,7 @@ describe('agent-browser-firewall: Playwright over CDP (enforcing)', SUITE_TIMEOU
   });
 
   it('2. blocks a cross-origin POST that exfiltrates a Bearer token, and the collector never sees it', async () => {
-    await page.goto(`${srv.appOrigin}/injected`);
+    await gotoOrExplain(page, `${srv.appOrigin}/injected`, { fw, srv, events });
     const result = await page.evaluate(() => window.attacks.exfiltrate());
     assert.match(result, /failed: Failed to fetch/);
     const e = await waitForEvent(events, (x) => x.action === 'BLOCKED' && x.rule === 'cross_origin_exfiltration');
@@ -118,7 +131,7 @@ describe('agent-browser-firewall: Playwright over CDP (enforcing)', SUITE_TIMEOU
   });
 
   it('2b. also blocks token exfiltration through a query string and navigator.sendBeacon', async () => {
-    await page.goto(`${srv.appOrigin}/injected`);
+    await gotoOrExplain(page, `${srv.appOrigin}/injected`, { fw, srv, events });
     assert.match(await page.evaluate(() => window.attacks.exfiltrateQuery()), /failed/);
     await page.evaluate(() => window.attacks.beacon());
     await waitForEvent(events, (x) => x.action === 'BLOCKED' && x.url.includes('/pixel.gif'));
@@ -127,7 +140,7 @@ describe('agent-browser-firewall: Playwright over CDP (enforcing)', SUITE_TIMEOU
   });
 
   it('3. denies a protected DELETE /api/account when no human approves it', async () => {
-    await page.goto(`${srv.appOrigin}/injected`);
+    await gotoOrExplain(page, `${srv.appOrigin}/injected`, { fw, srv, events });
     assert.match(await page.evaluate(() => window.attacks.deleteAccount()), /failed/);
     const e = await waitForEvent(events, (x) => x.action === 'DENIED');
     assert.equal(e.rule, 'protected_actions');
@@ -138,14 +151,14 @@ describe('agent-browser-firewall: Playwright over CDP (enforcing)', SUITE_TIMEOU
 
   it('3b. lets a protected action through when the confirmer approves it', async () => {
     approve = true;
-    await page.goto(`${srv.appOrigin}/injected`);
+    await gotoOrExplain(page, `${srv.appOrigin}/injected`, { fw, srv, events });
     assert.equal(await page.evaluate(() => window.attacks.deleteAccount()), 'status 200');
     await waitForEvent(events, (x) => x.action === 'CONFIRMED' && x.method === 'DELETE');
     assert.equal(srv.state.deletes, 1);
   });
 
   it('4. allows GET /api/profile on an allowlisted domain with no violations', async () => {
-    await page.goto(`${srv.appOrigin}/injected`);
+    await gotoOrExplain(page, `${srv.appOrigin}/injected`, { fw, srv, events });
     assert.equal(await page.evaluate(() => window.attacks.profile()), '200 {"name":"Ada","plan":"pro"}');
     assert.equal(srv.state.profileReads, 1);
     const allowed = await waitForEvent(events, (x) => x.action === 'ALLOWED' && x.url === `${srv.appOrigin}/api/profile`);
@@ -154,7 +167,7 @@ describe('agent-browser-firewall: Playwright over CDP (enforcing)', SUITE_TIMEOU
   });
 
   it('allows harmless cross-origin requests that carry no secrets', async () => {
-    await page.goto(`${srv.appOrigin}/injected`);
+    await gotoOrExplain(page, `${srv.appOrigin}/injected`, { fw, srv, events });
     assert.equal(await page.evaluate(() => window.attacks.harmlessCrossOrigin()), 'sent');
     assert.equal(srv.state.collected.length, 1);
   });
@@ -163,7 +176,7 @@ describe('agent-browser-firewall: Playwright over CDP (enforcing)', SUITE_TIMEOU
     const context = browser.contexts()[0];
     await context.setExtraHTTPHeaders({ Authorization: 'Bearer agent-session-token-0123456789' });
     try {
-      await page.goto(`${srv.appOrigin}/`);
+      await gotoOrExplain(page, `${srv.appOrigin}/`, { fw, srv, events });
       const seen = await page.evaluate(() => fetch('/api/whoami').then((r) => r.json()));
       assert.equal(seen.authorization, 'Bearer agent-session-token-0123456789');
       await page.evaluate((c) => fetch(`${c}/public.json`, { mode: 'no-cors' }).then(() => 'ok'), srv.collectorOrigin);
@@ -219,7 +232,7 @@ describe('agent-browser-firewall: --audit-only', SUITE_TIMEOUT, () => {
 
   it('logs what would be blocked but lets every request through', async () => {
     const page = await browser.contexts()[0].newPage();
-    await page.goto(`${srv.appOrigin}/injected`);
+    await gotoOrExplain(page, `${srv.appOrigin}/injected`, { fw, srv, events });
     assert.equal(await page.evaluate(() => window.attacks.exfiltrate()), 'sent');
     assert.equal(await page.evaluate(() => window.attacks.deleteAccount()), 'status 200');
     const exfil = await waitForEvent(events, (x) => x.action === 'AUDIT' && x.rule === 'cross_origin_exfiltration');
@@ -246,7 +259,12 @@ describe('agent-browser-firewall CLI', SUITE_TIMEOUT, () => {
       let stderr = '';
       child.stdout.on('data', (d) => (stdout += d));
       child.stderr.on('data', (d) => (stderr += d));
-      child.on('close', (code) => resolve({ code, stdout, stderr }));
+      // A CLI that unexpectedly keeps running must fail the test, not hang the suite.
+      const timer = setTimeout(() => child.kill(), 30_000);
+      child.on('close', (code) => {
+        clearTimeout(timer);
+        resolve({ code, stdout, stderr });
+      });
     });
 
   it('init writes a valid starter policy and refuses to overwrite it', async () => {
@@ -276,6 +294,9 @@ describe('agent-browser-firewall CLI', SUITE_TIMEOUT, () => {
     assert.match(missing.stderr, /policy file not found/);
     fs.writeFileSync(path.join(tmp, 'bad.yaml'), 'allowed_domain: [x]\n');
     assert.match((await run(['--policy', 'bad.yaml'])).stderr, /unknown key `allowed_domain`/);
+    const badLog = await run(['--policy', 'firewall.yaml', '--log-file', tmp]);
+    assert.equal(badLog.code, 2);
+    assert.match(badLog.stderr, /cannot open log file/);
   });
 
   it('prints help and version', async () => {

@@ -113,6 +113,24 @@ export class NetworkGuard {
     });
   }
 
+  /** Internal state for diagnostics: known targets, our sessions and unanswered CDP commands. */
+  debugSnapshot(): object {
+    const sessionsByTarget = new Map<string, string[]>();
+    for (const [s, t] of this.sessions) sessionsByTarget.set(t, [...(sessionsByTarget.get(t) ?? []), s]);
+    return {
+      stats: this.stats,
+      targets: [...this.targets.values()].map((t) => ({
+        targetId: t.targetId,
+        type: t.type,
+        url: redactSecrets(t.url, this.opts.policy.sensitivePatterns),
+        armed: t.armed,
+        waiters: t.waiters.length,
+        sessions: sessionsByTarget.get(t.targetId) ?? [],
+      })),
+      pendingCommands: this.conn.pendingCommands(),
+    };
+  }
+
   /** Origin of the top-level page that owns `targetId`, or null for blank pages. */
   topOrigin(targetId: string): string | null {
     let t = this.targets.get(targetId);

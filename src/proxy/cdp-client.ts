@@ -29,7 +29,7 @@ export class CdpError extends Error {
  */
 export class CdpConnection extends EventEmitter {
   private nextId = 1;
-  private readonly pending = new Map<number, { method: string; resolve: (v: any) => void; reject: (e: Error) => void }>();
+  private readonly pending = new Map<number, { method: string; sessionId?: string; sentAt: number; resolve: (v: any) => void; reject: (e: Error) => void }>();
   private closed = false;
 
   private constructor(private readonly ws: WebSocket) {
@@ -53,13 +53,19 @@ export class CdpConnection extends EventEmitter {
     return this.closed;
   }
 
+  /** Commands still waiting for a reply (for diagnostics). */
+  pendingCommands(): Array<{ method: string; sessionId?: string; ageMs: number }> {
+    const now = Date.now();
+    return [...this.pending.values()].map((p) => ({ method: p.method, sessionId: p.sessionId, ageMs: now - p.sentAt }));
+  }
+
   send<T = any>(method: string, params: object = {}, sessionId?: string): Promise<T> {
     if (this.closed) return Promise.reject(new CdpError(method, -1, 'connection closed'));
     const id = this.nextId++;
     const msg: CdpMessage = { id, method, params };
     if (sessionId) msg.sessionId = sessionId;
     return new Promise<T>((resolve, reject) => {
-      this.pending.set(id, { method, resolve, reject });
+      this.pending.set(id, { method, sessionId, sentAt: Date.now(), resolve, reject });
       this.ws.send(JSON.stringify(msg), (err) => {
         if (err) {
           this.pending.delete(id);

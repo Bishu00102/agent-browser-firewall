@@ -102,9 +102,26 @@ async function cmdStart(policyPath: string, o: Record<string, unknown>): Promise
     logAllowed: Boolean(o['log-allowed']),
   });
   const logFile = o['log-file'] as string | undefined;
+  let logFd: number | undefined;
   if (logFile) {
-    const stream = fs.createWriteStream(logFile, { flags: 'a' });
-    logger.on('event', (e) => stream.write(`${JSON.stringify(e)}\n`));
+    // Synchronous appends: an audit line must be on disk before the request it
+    // describes is resumed, and nothing may be lost if the process is killed.
+    try {
+      // Windows lets a directory be opened for appending; refuse it everywhere.
+      if (fs.statSync(logFile, { throwIfNoEntry: false })?.isDirectory()) throw new Error('is a directory');
+      logFd = fs.openSync(logFile, 'a');
+    } catch (e) {
+      process.stderr.write(`error: cannot open log file ${logFile}: ${(e as Error).message}\n`);
+      return 2;
+    }
+    const fd = logFd;
+    logger.on('event', (e) => {
+      try {
+        fs.writeSync(fd, `${JSON.stringify(e)}\n`);
+      } catch {
+        /* disk full or file closed during shutdown: keep enforcing */
+      }
+    });
   }
 
   const fw = await startFirewall({
@@ -149,6 +166,7 @@ async function cmdStart(policyPath: string, o: Record<string, unknown>): Promise
       stopping = true;
       logger.log({ event: 'shutdown', message: reason });
       await fw.close().catch(() => undefined);
+      if (logFd !== undefined) fs.closeSync(logFd);
       resolve(code);
     };
     process.once('SIGINT', () => void stop('interrupted', 0));
