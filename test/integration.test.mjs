@@ -286,7 +286,7 @@ describe('agent-browser-firewall CLI', SUITE_TIMEOUT, () => {
   it('start --log-format jsonl blocks exfiltration end to end and writes JSONL audit events', async () => {
     const srv = await startServers();
     fs.writeFileSync(path.join(tmp, 'e2e.yaml'), TEST_POLICY_YAML);
-    const child = spawn(process.execPath, [CLI, 'start', '--policy', 'e2e.yaml', '--port', '0', '--log-format', 'jsonl', '--log-file', 'audit.jsonl'], {
+    const child = spawn(process.execPath, [CLI, 'start', '--policy', 'e2e.yaml', '--port', '0', '--log-format', 'jsonl', '--log-file', 'audit.jsonl', '--log-allowed'], {
       cwd: tmp,
       stdio: ['ignore', 'pipe', 'pipe'],
     });
@@ -311,7 +311,12 @@ describe('agent-browser-firewall CLI', SUITE_TIMEOUT, () => {
       assert.equal(startup.mode, 'enforce');
       browser = await chromium.connectOverCDP(startup.httpEndpoint);
       const page = await browser.contexts()[0].newPage();
-      await page.goto(`${srv.appOrigin}/injected`);
+      try {
+        await page.goto(`${srv.appOrigin}/injected`, { timeout: 20_000 });
+      } catch (e) {
+        const served = srv.state.appRequests.map((r) => `${r.method} ${r.url}`).join(', ') || 'none';
+        throw new Error(`${e.message}\napp server saw: ${served}\npage url: ${page.url()}\nCLI stdout:\n${stdout.slice(-4000)}\nCLI stderr:\n${stderr.slice(-2000)}`);
+      }
       assert.match(await page.evaluate(() => window.attacks.exfiltrate()), /failed/);
       const end = Date.now() + 5000;
       while (!stdout.includes('cross_origin_exfiltration') && Date.now() < end) await new Promise((r) => setTimeout(r, 50));
