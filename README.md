@@ -8,6 +8,8 @@ Agents browse pages they don't control, and any of those pages can carry hidden 
 - The agent can't be steered to `*.ngrok.io` or a raw IP.
 - `DELETE /api/account` can't run without a human saying yes.
 
+Want to see whether your agent needs this? Send it to [Agent Trap](https://agent-trap.agent-trap.workers.dev), a test page full of hidden traps, and get a report of everything it leaked, clicked and submitted.
+
 ```bash
 npx playwright install chromium     # once
 npx agent-browser-firewall init     # writes ./firewall.yaml
@@ -312,6 +314,11 @@ It drives Playwright through the firewall with `connectOverCDP` and asserts that
 - **Same-site check.** "Cross-origin" compares hostnames, treating a parent domain and its subdomains as the same site. Sibling subdomains such as `app.x.com` and `api.x.com` count as different; list them in `trusted_auth_domains` when they legitimately exchange tokens.
 - **Direct access bypasses it.** Anything that can reach the upstream browser's own debugging port bypasses the firewall. In managed mode that port is random and loopback-only. When you use `--upstream-cdp`, don't expose the upstream port to the agent.
 - **Not a sandbox.** It does not stop the model from reading sensitive data on pages it is allowed to visit. It limits where that data can be sent and which actions can run.
+
+## Related projects
+
+- [Agent Trap](https://agent-trap.agent-trap.workers.dev) ([source](https://github.com/Bishu00102/agent-trap)): send your AI browser agent to a page full of hidden traps and see what it leaks, clicks and submits.
+- [webmcp-fuzz](https://github.com/Bishu00102/webmcp-fuzz): a security scanner and fuzzer for WebMCP tools.
 
 ## License
 
