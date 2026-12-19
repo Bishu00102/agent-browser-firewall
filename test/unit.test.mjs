@@ -189,3 +189,31 @@ describe('logger', () => {
     assert.ok(lines[0].ts);
   });
 });
+
+describe('startFirewall start-up', () => {
+  it('gives up, instead of hanging, when the browser accepts the connection but never answers', async () => {
+    const { WebSocketServer } = require('ws');
+    const wss = new WebSocketServer({ host: '127.0.0.1', port: 0 });
+    await new Promise((r) => wss.on('listening', r));
+    const sockets = [];
+    wss.on('connection', (ws) => sockets.push(ws)); // accept, then stay silent
+    const started = Date.now();
+    try {
+      await assert.rejects(
+        abf.startFirewall({
+          policy,
+          port: 0,
+          upstreamCdp: `ws://127.0.0.1:${wss.address().port}/devtools/browser/x`,
+          startTimeoutMs: 500,
+        }),
+        /timed out after 0\.5s arming network interception/,
+      );
+      assert.ok(Date.now() - started < 10_000);
+      await new Promise((r) => setTimeout(r, 100));
+      assert.ok(sockets.every((ws) => ws.readyState !== ws.OPEN), 'the stalled connection is closed');
+    } finally {
+      sockets.forEach((ws) => ws.terminate());
+      await new Promise((r) => wss.close(r));
+    }
+  });
+});

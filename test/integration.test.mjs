@@ -64,9 +64,10 @@ async function step(name, fn, ms) {
 
 /**
  * Start the test servers, the firewall (with its Chromium) and a Playwright connection.
- * Each step has its own time limit: on Windows runners a step occasionally stalls
- * (Chromium start-up, or the first CDP connection). One retry with a fresh browser
- * recovers, and the log names the step that stalled.
+ * On Windows runners a step occasionally stalls (Chromium start-up, or the first CDP
+ * connection). Every step gives up on its own and cleans up after itself; one retry with a
+ * fresh browser recovers, and the log names the step that stalled. The outer limits in
+ * step() are only a backstop, longer than each step's own.
  */
 async function startStack(fwOpts, onEvent) {
   for (let attempt = 1; ; attempt++) {
@@ -75,7 +76,9 @@ async function startStack(fwOpts, onEvent) {
     let browser;
     try {
       srv = await step('start test servers', () => startServers(), 20_000);
-      fw = await step('start firewall + Chromium', () => startFirewall({ policy: parsePolicy(TEST_POLICY_YAML), port: 0, ...fwOpts }), 60_000);
+      // startFirewall bounds its own start-up (Chromium launch, then 20 s per CDP step) and
+      // closes the browser when it gives up, so a retry never runs beside a live browser.
+      fw = await step('start firewall + Chromium', () => startFirewall({ policy: parsePolicy(TEST_POLICY_YAML), port: 0, startTimeoutMs: 20_000, ...fwOpts }), 120_000);
       fw.events.on('event', onEvent);
       browser = await step('connect Playwright over CDP', () => chromium.connectOverCDP(fw.httpEndpoint, { timeout: 30_000 }), 40_000);
       return { srv, fw, browser };
