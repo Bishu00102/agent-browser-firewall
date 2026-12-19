@@ -16,7 +16,7 @@ const { startFirewall, parsePolicy } = require('../dist/index.js');
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const CLI = path.join(ROOT, 'dist', 'cli.js');
-const SUITE_TIMEOUT = { timeout: 180_000 };
+const SUITE_TIMEOUT = { timeout: 300_000 };
 
 /** Wait until an event matching `pred` has been recorded (events arrive asynchronously). */
 async function waitForEvent(events, pred, timeoutMs = 5000) {
@@ -44,6 +44,54 @@ async function gotoOrExplain(page, url, { fw, srv, events }) {
   }
 }
 
+/** Run one setup step, failing with its name if it takes longer than `ms`. */
+async function step(name, fn, ms) {
+  let timer;
+  const started = fn();
+  try {
+    return await Promise.race([
+      started,
+      new Promise((_, reject) => { timer = setTimeout(() => reject(new Error(`setup step "${name}" did not finish within ${ms / 1000}s`)), ms); }),
+    ]);
+  } catch (e) {
+    // If the step finishes after we gave up on it, release what it created.
+    started.then((x) => x?.close?.().catch?.(() => undefined), () => undefined);
+    throw e;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
+ * Start the test servers, the firewall (with its Chromium) and a Playwright connection.
+ * On Windows runners a step occasionally stalls (Chromium start-up, or the first CDP
+ * connection). Every step gives up on its own and cleans up after itself; one retry with a
+ * fresh browser recovers, and the log names the step that stalled. The outer limits in
+ * step() are only a backstop, longer than each step's own.
+ */
+async function startStack(fwOpts, onEvent) {
+  for (let attempt = 1; ; attempt++) {
+    let srv;
+    let fw;
+    let browser;
+    try {
+      srv = await step('start test servers', () => startServers(), 20_000);
+      // startFirewall bounds its own start-up (Chromium launch, then 20 s per CDP step) and
+      // closes the browser when it gives up, so a retry never runs beside a live browser.
+      fw = await step('start firewall + Chromium', () => startFirewall({ policy: parsePolicy(TEST_POLICY_YAML), port: 0, startTimeoutMs: 20_000, ...fwOpts }), 120_000);
+      fw.events.on('event', onEvent);
+      browser = await step('connect Playwright over CDP', () => chromium.connectOverCDP(fw.httpEndpoint, { timeout: 30_000 }), 40_000);
+      return { srv, fw, browser };
+    } catch (e) {
+      await browser?.close().catch(() => undefined);
+      await fw?.close().catch(() => undefined);
+      await srv?.close().catch(() => undefined);
+      if (attempt >= 2) throw e;
+      console.error(`setup attempt ${attempt} failed, retrying: ${e.message}`);
+    }
+  }
+}
+
 function rawGet(port, pathName, headers) {
   return new Promise((resolve, reject) => {
     const r = http.request({ host: '127.0.0.1', port, path: pathName, headers }, (res) => {
@@ -65,11 +113,8 @@ describe('agent-browser-firewall: Playwright over CDP (enforcing)', SUITE_TIMEOU
   let approve = false;
 
   before(async () => {
-    srv = await startServers();
-    fw = await startFirewall({ policy: parsePolicy(TEST_POLICY_YAML), port: 0, confirm: async () => approve });
     events = [];
-    fw.events.on('event', (e) => events.push(e));
-    browser = await chromium.connectOverCDP(fw.httpEndpoint);
+    ({ srv, fw, browser } = await startStack({ confirm: async () => approve }, (e) => events.push(e)));
   });
 
   after(async () => {
@@ -218,10 +263,7 @@ describe('agent-browser-firewall: --audit-only', SUITE_TIMEOUT, () => {
   const events = [];
 
   before(async () => {
-    srv = await startServers();
-    fw = await startFirewall({ policy: parsePolicy(TEST_POLICY_YAML), port: 0, auditOnly: true });
-    fw.events.on('event', (e) => events.push(e));
-    browser = await chromium.connectOverCDP(fw.httpEndpoint);
+    ({ srv, fw, browser } = await startStack({ auditOnly: true }, (e) => events.push(e)));
   });
 
   after(async () => {
